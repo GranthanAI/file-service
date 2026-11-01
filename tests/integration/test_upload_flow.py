@@ -140,6 +140,35 @@ async def test_initiate_rejects_disallowed_content_type(app_client, auth_headers
     assert response.json()["error_code"] == "InvalidContentTypeError"
 
 
+async def test_initiate_accepts_archives_markdown_csv_and_source_code(app_client, auth_headers) -> None:
+    for filename, declared in [
+        ("bundle.zip", "application/zip"),
+        ("bundle2.zip", "application/x-zip-compressed"),
+        ("notes.md", "application/octet-stream"),        # browsers often send nothing useful for .md
+        ("data.csv", "text/csv"),
+        ("main.py", "text/x-python"),
+        ("Dockerfile", "application/octet-stream"),
+        ("plan.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ]:
+        response = app_client.post(
+            "/files/upload/initiate",
+            json={"filename": filename, "content_type": declared, "size_bytes": 100},
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, (filename, response.text)
+
+
+async def test_initiate_rejects_executables_even_with_a_friendly_content_type(app_client, auth_headers) -> None:
+    for filename, declared in [("setup.exe", "text/plain"), ("tool.dll", "application/octet-stream"), (".env", "text/plain")]:
+        response = app_client.post(
+            "/files/upload/initiate",
+            json={"filename": filename, "content_type": declared, "size_bytes": 100},
+            headers=auth_headers,
+        )
+        assert response.status_code == 400, (filename, response.text)
+        assert response.json()["error_code"] == "InvalidContentTypeError"
+
+
 async def test_initiate_requires_authentication(app_client) -> None:
     response = app_client.post(
         "/files/upload/initiate",

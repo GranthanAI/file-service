@@ -28,9 +28,9 @@ class InvalidContentTypeError(FileServiceError):
     """Raised by validation/content_type.py — declared content_type is not
     in the allowlist (docs/LLD.md §5.1). Maps to HTTP 400."""
 
-    def __init__(self, content_type: str) -> None:
+    def __init__(self, content_type: str, detail: str | None = None) -> None:
         self.content_type = content_type
-        super().__init__(f"Content type '{content_type}' is not allowed")
+        super().__init__(detail or f"Content type '{content_type}' is not allowed")
 
 
 class UploadSizeExceededError(FileServiceError):

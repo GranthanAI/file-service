@@ -3,6 +3,17 @@ from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+DEFAULT_ALLOWED_MIME_TYPES = (
+    "application/pdf,text/plain,text/markdown,text/csv,text/html,"
+    "application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,"
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation,"
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,"
+    "application/zip,application/x-zip-compressed,application/x-zip,"
+    "application/json,application/xml,application/x-yaml,application/yaml,application/javascript,application/x-sh,"
+    "application/sql,application/x-ipynb+json"
+)
+
+
 class Settings(BaseSettings):
     """Application configuration, loaded from environment variables / .env.
 
@@ -62,7 +73,21 @@ class Settings(BaseSettings):
     UPLOAD_PRESIGN_TTL_SECONDS: int = 900
     DOWNLOAD_PRESIGN_TTL_SECONDS: int = 300
     MAX_UPLOAD_SIZE_BYTES: int = 104_857_600
-    ALLOWED_MIME_TYPES: str = "application/pdf,text/plain"
+    # What may be uploaded. A file needs an allowed EXTENSION (the extension decides how retrieval-service reads it) and a declared
+    # type that is in ALLOWED_MIME_TYPES, any text/*, or application/octet-stream. Keep ALLOWED_EXTENSIONS in step with
+    # retrieval-service's app/ingestion/formats.py (what it can parse) and the frontend's FILE_POLICY.
+    # ALLOWED_MIME_TYPES ADDS to the built-in list (DEFAULT_ALLOWED_MIME_TYPES): an older .env that still pins the previous,
+    # narrower value must not silently block the newer file types.
+    ALLOWED_MIME_TYPES: str = DEFAULT_ALLOWED_MIME_TYPES
+    ALLOWED_EXTENSIONS: str = (
+        "pdf,docx,pptx,xlsx,html,htm,doc,md,markdown,mdx,csv,tsv,zip,"
+        "txt,text,log,rst,adoc,asciidoc,tex,org,srt,vtt,json,jsonl,ndjson,yaml,yml,toml,ini,cfg,conf,properties,xml,ipynb,gql,graphql,proto,"
+        "sql,py,pyi,js,jsx,mjs,cjs,ts,tsx,java,kt,kts,scala,groovy,gradle,c,h,cc,cpp,cxx,hpp,hh,cs,go,rs,rb,php,swift,m,mm,dart,lua,r,jl,pl,pm,"
+        "sh,bash,zsh,fish,ps1,bat,cmd,vue,svelte,css,scss,sass,less,tf,tfvars,hcl,ex,exs,erl,hs,clj,cljs,fs,ml,nim,zig,v,sol,asm,s,cmake,mk,makefile"
+    )
+    ALLOWED_FILENAMES: str = (
+        "dockerfile,makefile,readme,license,licence,changelog,authors,contributing,notice,procfile,gemfile,rakefile,jenkinsfile,vagrantfile,codeowners"
+    )
     UPLOAD_STRICT_POLICY: bool = True
 
     # docs/LLD.md §5.4 GET /files pagination — the client-facing default/max
@@ -152,7 +177,16 @@ class Settings(BaseSettings):
 
     @property
     def allowed_mime_types(self) -> set[str]:
-        return {ct.strip() for ct in self.ALLOWED_MIME_TYPES.split(",") if ct.strip()}
+        configured = {ct.strip().lower() for ct in self.ALLOWED_MIME_TYPES.split(",") if ct.strip()}
+        return configured | {ct.strip().lower() for ct in DEFAULT_ALLOWED_MIME_TYPES.split(",")}
+
+    @property
+    def allowed_extensions(self) -> set[str]:
+        return {e.strip().lower().lstrip(".") for e in self.ALLOWED_EXTENSIONS.split(",") if e.strip()}
+
+    @property
+    def allowed_filenames(self) -> set[str]:
+        return {n.strip().lower() for n in self.ALLOWED_FILENAMES.split(",") if n.strip()}
 
 
 @lru_cache

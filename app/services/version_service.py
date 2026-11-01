@@ -107,7 +107,7 @@ async def initiate_new_version(
     if settings.AV_SCAN_ENABLED:
         raise VersioningNotAllowedError(document_id, file.status)
 
-    content_type_validation.assert_allowed(content_type)
+    content_type_validation.assert_allowed(content_type, filename)
     size_limits.assert_within_limit(size_bytes)
 
     next_version = file.current_version + 1

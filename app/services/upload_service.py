@@ -79,7 +79,7 @@ async def initiate_upload(
 ) -> InitiateUploadResult:
     """docs/LLD.md §4.1 initiate_upload — steps 1-8."""
     upload_requests_total.inc()
-    content_type_validation.assert_allowed(content_type)
+    content_type_validation.assert_allowed(content_type, filename)
     size_limits.assert_within_limit(size_bytes)
 
     document_id = new_uuid7()
