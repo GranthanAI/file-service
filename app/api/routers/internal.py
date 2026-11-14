@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,3 +19,13 @@ async def check_permissions(
     read. Unauthorized and nonexistent ids are indistinguishable (omitted)."""
     ids = await FilePermissionRepository.authorized_document_ids(db, body.user_id, body.document_ids)
     return PermissionCheckResponse(authorized_document_ids=ids)
+
+
+@router.get("/storage/usage")
+async def storage_usage(user_id: UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """billing's storage.bill job (Pay as you Go): the user's stored bytes. Same service-token auth as the rest of /internal;
+    the gateway never routes /internal."""
+    from app.services import storage_service
+    from datetime import datetime, timezone
+    return {"user_id": str(user_id), "bytes_used": await storage_service.bytes_used(db, user_id),
+            "measured_at": datetime.now(timezone.utc).isoformat()}
