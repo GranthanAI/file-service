@@ -7,7 +7,8 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.enums import FileStatus, PresignMethod
+from app.core.enums import FileStatus, PresignMethod, UploadJobStatus
+from app.core.billing_messages import PlanLimitError
 from app.core.exceptions import (
     AlreadyCompletedError,
     ContentTypeMismatchError,
@@ -22,7 +23,9 @@ from app.repositories.file_repository import FileRepository
 from app.repositories.file_version_repository import FileVersionRepository
 from app.repositories.outbox_repository import OutboxRepository
 from app.repositories.upload_job_repository import UploadJobRepository
+from app.services import storage_service
 from app.storage.key_builder import build_storage_key
+from app.storage.object_cleanup import delete_object_fully
 from app.storage.object_verifier import ObjectVerification, verify_uploaded_object
 from app.storage.presign import presign_post_policy, presign_put
 from app.utils.id_generator import new_uuid7
@@ -81,6 +84,8 @@ async def initiate_upload(
     upload_requests_total.inc()
     content_type_validation.assert_allowed(content_type, filename)
     size_limits.assert_within_limit(size_bytes)
+    # Plan limits (file_size_mb, storage_mb incl. pending uploads) when BILLING_LIMITS_ENABLED: 403 plan_limit.
+    await storage_service.assert_upload_allowed(db, owner_id, size_bytes)
 
     document_id = new_uuid7()
     bucket = _target_bucket()
@@ -130,6 +135,24 @@ async def initiate_upload(
     )
 
 
+async def _reject_oversize(db, minio_client, file, job):
+    """Delete the stored object, mark the file FAILED and the job EXPIRED (its reservation stops counting), commit (the
+    exception would otherwise roll all of this back) and raise the plan 4.6 403 for file_size_mb."""
+    from app.core.metrics import plan_limit_denied_total
+    from app.services.entitlements_service import get_entitlements_service, upgrade_to
+
+    try:
+        delete_object_fully(minio_client, file.storage_bucket, file.storage_key)
+    finally:
+        job.status = UploadJobStatus.EXPIRED.value
+        db.add(job)
+        await FileRepository.update_status(db, file, FileStatus.FAILED, last_error_code="PLAN_LIMIT")
+        await db.commit()
+    upload_failures_total.labels(reason="PlanLimit").inc()
+    plan_limit_denied_total.labels(limit="file_size_mb").inc()
+    raise PlanLimitError("file_size_mb", upgrade_to(await get_entitlements_service().get(file.owner_id)))
+
+
 async def complete_upload(
     db: AsyncSession,
     minio_client: Minio,
@@ -169,6 +192,9 @@ async def complete_upload(
             expected_content_type=job.expected_content_type,
         )
     except (ObjectNotFoundError, SizeMismatchError, ContentTypeMismatchError) as e:
+        if settings.BILLING_LIMITS_ENABLED and isinstance(e, SizeMismatchError) and e.actual_size > e.expected_size:
+            # The client sent more bytes than it declared: reject, delete the object, free the reservation, same 403.
+            await _reject_oversize(db, minio_client, file, job)
         upload_failures_total.labels(reason=type(e).__name__).inc()
         await FileRepository.update_status(db, file, FileStatus.FAILED, last_error_code=type(e).__name__)
         # get_db's dependency wrapper rolls back the whole request transaction
@@ -180,6 +206,12 @@ async def complete_upload(
         await db.commit()
         raise
 
+    try:
+        await storage_service.assert_complete_allowed(db, file.owner_id, job.expected_size, verification.size)
+    except PlanLimitError:
+        # The plan shrank since initiate (or storage filled up meanwhile): reject, delete the object, same 403.
+        await _reject_oversize(db, minio_client, file, job)
+
     await FileVersionRepository.insert(
         db,
         document_id=document_id,
@@ -189,6 +221,7 @@ async def complete_upload(
         size_bytes=verification.size,
     )
     await UploadJobRepository.mark_completed(db, job)
+    await storage_service.add_bytes(db, file.owner_id, verification.size)
     file_size_bytes.observe(verification.size)
 
     if settings.AV_SCAN_ENABLED:

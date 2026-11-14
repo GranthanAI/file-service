@@ -90,7 +90,7 @@ class TestRejectInfectedObject:
         minio_client = MagicMock()
         file = _fake_file(status=FileStatus.SCANNING)
 
-        with patch("app.services.quarantine_service.OutboxRepository.insert", AsyncMock()) as insert_mock:
+        with patch("app.services.quarantine_service.OutboxRepository.insert", AsyncMock()) as insert_mock,                 patch("app.services.quarantine_service.storage_service.version_bytes", AsyncMock(return_value=0)),                 patch("app.services.quarantine_service.storage_service.add_bytes", AsyncMock()):
             await _reject_infected_object(
                 db, minio_client, file, bucket="graphgpt-files-quarantine", key=file.storage_key, signature="Eicar-Signature"
             )
@@ -106,7 +106,7 @@ class TestRejectInfectedObject:
         minio_client = MagicMock()
         file = _fake_file(status=FileStatus.SCANNING)
 
-        with patch("app.services.quarantine_service.OutboxRepository.insert", AsyncMock()) as insert_mock:
+        with patch("app.services.quarantine_service.OutboxRepository.insert", AsyncMock()) as insert_mock,                 patch("app.services.quarantine_service.storage_service.version_bytes", AsyncMock(return_value=0)),                 patch("app.services.quarantine_service.storage_service.add_bytes", AsyncMock()):
             await _reject_infected_object(
                 db, minio_client, file, bucket="graphgpt-files-quarantine", key=file.storage_key, signature="Eicar-Signature"
             )

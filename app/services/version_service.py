@@ -46,7 +46,8 @@ from app.repositories.file_repository import FileRepository
 from app.repositories.file_version_repository import FileVersionRepository
 from app.repositories.outbox_repository import OutboxRepository
 from app.repositories.upload_job_repository import UploadJobRepository
-from app.services import permission_service
+from app.services import permission_service, storage_service
+from app.storage.object_cleanup import delete_object_fully
 from app.storage.key_builder import build_storage_key
 from app.storage.object_verifier import ObjectVerification, verify_uploaded_object
 from app.storage.presign import presign_post_policy, presign_put
@@ -86,6 +87,15 @@ def _build_file_uploaded_payload(file: File, verification: ObjectVerification) -
     }
 
 
+async def _raise_plan_limit(owner_id) -> None:
+    from app.core.billing_messages import PlanLimitError
+    from app.core.metrics import plan_limit_denied_total
+    from app.services.entitlements_service import get_entitlements_service, upgrade_to
+
+    plan_limit_denied_total.labels(limit="file_size_mb").inc()
+    raise PlanLimitError("file_size_mb", upgrade_to(await get_entitlements_service().get(owner_id)))
+
+
 async def initiate_new_version(
     db: AsyncSession,
     minio_client: Minio,
@@ -109,6 +119,8 @@ async def initiate_new_version(
 
     content_type_validation.assert_allowed(content_type, filename)
     size_limits.assert_within_limit(size_bytes)
+    # Every stored version counts: a new version needs room for its full size on top of the existing ones.
+    await storage_service.assert_upload_allowed(db, file.owner_id, size_bytes)
 
     next_version = file.current_version + 1
     storage_key = build_storage_key(file.owner_id, document_id, version=next_version, filename=filename)
@@ -185,7 +197,10 @@ async def complete_new_version(
             expected_size=job.expected_size,
             expected_content_type=job.expected_content_type,
         )
-    except (ObjectNotFoundError, SizeMismatchError, ContentTypeMismatchError):
+    except (ObjectNotFoundError, SizeMismatchError, ContentTypeMismatchError) as e:
+        oversize = settings.BILLING_LIMITS_ENABLED and isinstance(e, SizeMismatchError) and e.actual_size > e.expected_size
+        if oversize:
+            delete_object_fully(minio_client, file.storage_bucket, file.storage_key)
         # READY has no valid edge to FAILED (docs/LLD.md §4.2) — a failed
         # new-version attempt must not take down the file's existing,
         # already-working previous version. Revert the pointer fields to the
@@ -202,6 +217,11 @@ async def complete_new_version(
                 storage_bucket=settings.BUCKET_FILES,
                 current_version=last_good.version,
             )
+        if oversize:
+            job.status = "EXPIRED"
+            db.add(job)
+            await db.commit()           # keep the revert and the released reservation; the request would roll them back
+            await _raise_plan_limit(file.owner_id)
         raise
 
     await FileVersionRepository.insert(
@@ -213,6 +233,7 @@ async def complete_new_version(
         size_bytes=verification.size,
     )
     await UploadJobRepository.mark_completed(db, job)
+    await storage_service.add_bytes(db, file.owner_id, verification.size)
     await FileRepository.update_status(db, file, FileStatus.PROCESSING, etag=verification.etag)
     await OutboxRepository.insert(
         db,

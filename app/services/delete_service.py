@@ -13,7 +13,7 @@ from app.models.file import File
 from app.repositories.file_repository import FileRepository
 from app.repositories.file_version_repository import FileVersionRepository
 from app.repositories.outbox_repository import OutboxRepository
-from app.services import permission_service
+from app.services import permission_service, storage_service
 
 
 def _build_file_deleted_payload(file: File) -> dict[str, Any]:
@@ -77,6 +77,8 @@ async def delete_file(db: AsyncSession, minio_client: Minio, document_id: UUID, 
                 await db.commit()
                 raise RetentionLockedError(document_id) from e
 
+    # Counter in the same transaction as the DELETED status: every version's bytes are gone from storage.
+    await storage_service.add_bytes(db, file.owner_id, -sum(v.size_bytes for v in versions))
     await FileRepository.update_status(db, file, FileStatus.DELETED, deleted_at=datetime.now(timezone.utc))
     await OutboxRepository.insert(
         db, aggregate_id=document_id, event_type="file.deleted", payload=_build_file_deleted_payload(file)

@@ -20,6 +20,7 @@ from app.core.logging import get_logger
 from app.models.file import File
 from app.repositories.file_repository import FileRepository
 from app.repositories.outbox_repository import OutboxRepository
+from app.services import storage_service
 from app.services.av_scanner import Scanner
 from app.utils.minio_events import parse_object_created_event
 from app.validation.magic_bytes import sniff_content_type
@@ -163,6 +164,8 @@ async def _reject_infected_object(
     # SCANNING -> FAILED (docs/LLD.md §4.2/§4.5) — file.uploaded is NEVER
     # emitted for this document_id; only file.scan_failed is.
     await FileRepository.update_status(db, file, FileStatus.FAILED, last_error_code=AV_SCAN_INFECTED)
+    # The object is gone: give the owner's storage back (same transaction).
+    await storage_service.add_bytes(db, file.owner_id, -await storage_service.version_bytes(db, file.document_id))
     await OutboxRepository.insert(
         db,
         aggregate_id=file.document_id,

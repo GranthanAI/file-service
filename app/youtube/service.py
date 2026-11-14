@@ -32,6 +32,7 @@ from app.models.youtube_source import YoutubeSource
 from app.repositories.file_repository import FileRepository
 from app.repositories.file_version_repository import FileVersionRepository
 from app.repositories.outbox_repository import OutboxRepository
+from app.services import storage_service
 from app.services.upload_service import _build_file_uploaded_payload
 from app.storage.key_builder import build_storage_key
 from app.utils.id_generator import new_uuid7
@@ -324,6 +325,7 @@ async def _store_success(factory: async_sessionmaker, minio: Minio, source: Yout
             db, document_id=file.document_id, version=version, storage_key=file.storage_key, etag=etag,
             size_bytes=len(data), checksum_sha256=file_sha,
         )
+        await storage_service.add_bytes(db, file.owner_id, len(data))      # same transaction as the stored version
         await FileRepository.update_status(
             db, file, FileStatus.UPLOADED, etag=etag, size_bytes=len(data), checksum_sha256=file_sha,
             filename=display_filename(ex.title, source.video_id),
