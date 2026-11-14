@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import PermissionLevel, PrincipalType
 from app.core.enums import FileStatus
+from app.models.billing_state import UserDeletion
 from app.models.file import File
 from app.models.file_permission import FilePermission
 
@@ -89,6 +90,8 @@ class FilePermissionRepository:
                 # A document being deleted must stop being retrievable immediately, not when the
                 # async cleanup finishes.
                 File.status.notin_([FileStatus.DELETED, FileStatus.DELETING]),
+                # user.deleted: a deleted account's files are no longer retrievable.
+                File.owner_id.notin_(select(UserDeletion.user_id)),
                 or_(File.owner_id == user_id, granted),
             )
         )

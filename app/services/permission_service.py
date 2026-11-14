@@ -16,7 +16,13 @@ LEVEL_RANK: dict[PermissionLevel, int] = {
 }
 
 
-async def assert_access(db: AsyncSession, document_id: UUID, principal_id: UUID, required: PermissionLevel) -> File:
+async def owner_is_deleted(db: AsyncSession, owner_id: UUID) -> bool:
+    from sqlalchemy import text
+    return (await db.execute(text("SELECT 1 FROM user_deletions WHERE user_id = :u"), {"u": owner_id})).first() is not None
+
+
+async def assert_access(db: AsyncSession, document_id: UUID, principal_id: UUID, required: PermissionLevel,
+                        *, allow_deleted_owner: bool = False) -> File:
     """docs/LLD.md §2.4, §4.3 — USER-only scope: file_permission_repository
     resolves a direct USER grant only, no team-membership resolution.
 
@@ -32,6 +38,11 @@ async def assert_access(db: AsyncSession, document_id: UUID, principal_id: UUID,
     file = await FileRepository.get(db, document_id)
     if file is None or file.status == FileStatus.DELETED:
         raise FileRecordNotFoundError(document_id)
+
+    # A deleted user's files are invisible to everyone, grantees included (the purge worker passes allow_deleted_owner).
+    if not allow_deleted_owner:
+        if await owner_is_deleted(db, file.owner_id):
+            raise FileRecordNotFoundError(document_id)
 
     # Step 2: the owner short-circuits straight through — no file_permissions
     # row needed, and no rank comparison to do.

@@ -28,7 +28,8 @@ def _build_file_deleted_payload(file: File) -> dict[str, Any]:
     }
 
 
-async def delete_file(db: AsyncSession, minio_client: Minio, document_id: UUID, requester_id: UUID) -> File:
+async def delete_file(db: AsyncSession, minio_client: Minio, document_id: UUID, requester_id: UUID,
+                      *, _purge: bool = False) -> File:
     """docs/LLD.md §6.5/§15 — requires OWNER (§5.8). Removes every version's
     object from MinIO — `file_versions` (docs/LLD.md §2.3) is the append-only
     source of truth for which keys exist, one object per completed version —
@@ -55,7 +56,7 @@ async def delete_file(db: AsyncSession, minio_client: Minio, document_id: UUID, 
     docs/HLD.md §15's prose names — both are treated as the retention-lock
     signal here since the observed behavior is authoritative over the doc.
     """
-    file = await permission_service.assert_access(db, document_id, requester_id, PermissionLevel.OWNER)
+    file = await permission_service.assert_access(db, document_id, requester_id, PermissionLevel.OWNER, allow_deleted_owner=_purge)
 
     # Committed on its own before any MinIO call: if something below fails
     # unexpectedly (not a retention lock — see the except branch, which

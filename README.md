@@ -70,3 +70,38 @@ Note: the root compose also runs a separate MinIO instance (`milvus-minio`, port
 ```bash
 make test
 ```
+
+## Billing integration (plan limits, YouTube reserve, user deletion)
+
+Everything is **off by default**: with `BILLING_ENFORCEMENT=off` and `BILLING_LIMITS_ENABLED=false` the service behaves as before.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BILLING_GRPC_TARGET` | `127.0.0.1:50061` | billing `BillingInternal` gRPC (use `127.0.0.1`, not `localhost`, on Windows) |
+| `BILLING_SERVICE_TOKEN` | empty | this service's token, from billing's `dev_up.sh` (value only) |
+| `BILLING_ENFORCEMENT` | `off` | YouTube reserve: `off` / `shadow` / `enforce` (rollout order off -> shadow -> enforce) |
+| `BILLING_LIMITS_ENABLED` | `false` | plan size and storage limits, and the Pay-as-you-go upload block |
+| `ENTITLEMENTS_CACHE_SECONDS` | `60` | per-user entitlements cache (in-process; last value kept 1 h if billing is down, then Free limits) |
+| `KAFKA_BROKERS` | `localhost:9092` | **on Windows set `127.0.0.1:9092`** |
+| `USER_FILE_RETENTION_DAYS` | `30` | after `user.deleted`, files are blocked at once and deleted after this many days |
+| `INTERNAL_SERVICE_TOKENS` | empty | include billing's token for `GET /internal/storage/usage?user_id=` |
+
+**Limits (`BILLING_LIMITS_ENABLED=true`).** At `/files/upload/initiate` and new-version initiate: the declared size must be
+<= `file_size_mb` (1 MB = 1,048,576 bytes) and stored bytes + in-progress uploads + the new size <= `storage_mb`; otherwise
+`403 {"detail": {"code": "billing_denied", "reason": "plan_limit", "limit": "file_size_mb" | "storage_mb", "message_key":
+"limit.<name>", ...}}`. `-1` is unlimited and `MAX_UPLOAD_SIZE_BYTES` stays the hard ceiling. Clients can lie about the size,
+so `/complete` checks the object's real size: if it is bigger than declared, or now breaks a limit, the object is deleted and
+the same 403 is returned. Stored bytes = every stored version of every file not DELETED (`user_storage`, updated in the same
+transaction as each change); a `.zip` counts as the archive only (it is never extracted here). After migrating, run
+`.venv\Scripts\python scripts\reconcile_storage.py` once (and any time you suspect drift). Pay-as-you-go users whose storage is
+unpaid (`storage.payment_required`) get `402 credits.empty` at initiate until the next `entitlements.changed`.
+Nothing is ever deleted or hidden when a limit shrinks: only new uploads are refused.
+
+**YouTube attempts.** `attempt` is 1 for a new source and +1 for every user-initiated retry (`POST /files/youtube/{id}/retry`, or
+re-submitting a failed source). Order: URL validation, the hourly anti-abuse quota, then `CheckAndReserve` (key
+`{document_id}:{attempt}`); a deny returns the plan 4.6 error (429 `limit.monthly`, ...) and creates nothing; billing
+unreachable in `enforce` is `503 billing_unavailable`. Worker retries and lease takeovers reuse the attempt's hold. Each
+attempt's final state writes exactly one `file.youtube.ingested` event (same transaction as the status).
+
+**Stubs.** The billing proto is vendored in `proto/billing/`; regenerate with `make proto` or
+`.venv\Scripts\python scripts\gen_billing_proto.py`. Apply the schema with `make db-migrate`.

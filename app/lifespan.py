@@ -18,6 +18,7 @@ from app.storage.bucket_bootstrap import bootstrap_buckets
 from app.storage.minio_client import get_minio_client
 from app.workers.outbox_worker import run_outbox_worker
 from app.workers.reconciliation_worker import run_reconciliation_worker
+from app.workers.user_purge_worker import run_user_purge_worker
 
 logger = get_logger(__name__)
 
@@ -91,6 +92,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     entitlements_cache_stop_event = asyncio.Event()
     entitlements_cache_task = asyncio.create_task(run_entitlements_cache_consumer(entitlements_cache_stop_event))
 
+    user_purge_stop_event = asyncio.Event()
+    user_purge_task = asyncio.create_task(run_user_purge_worker(get_session_factory(), minio_client, user_purge_stop_event))
+
     logger.info("file_service.startup.complete")
     try:
         yield
@@ -105,9 +109,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await processing_status_consumer_task
         reconciliation_worker_stop_event.set()
         await reconciliation_worker_task
+        user_purge_stop_event.set()
         billing_events_stop_event.set()
         entitlements_cache_stop_event.set()
-        await asyncio.gather(billing_events_task, entitlements_cache_task, return_exceptions=True)
+        await asyncio.gather(billing_events_task, entitlements_cache_task, user_purge_task, return_exceptions=True)
         from app.clients.billing_client import billing_client
         await billing_client.close()
         await stop_producer()

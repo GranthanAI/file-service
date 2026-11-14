@@ -19,8 +19,14 @@ from app.services import permission_service
 _bearer_scheme = HTTPBearer()
 
 
+async def user_is_deleted(db: AsyncSession, user_id: UUID) -> bool:
+    from sqlalchemy import text
+    return (await db.execute(text("SELECT 1 FROM user_deletions WHERE user_id = :u"), {"u": user_id})).first() is not None
+
+
 async def get_current_user_id(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
+    db: AsyncSession = Depends(get_db),
 ) -> UUID:
     """Verifies a JWT issued by auth-service and returns the caller's user
     id (the `sub` claim) as `owner_id`/`requester_id` throughout File
@@ -47,13 +53,17 @@ async def get_current_user_id(
         ) from e
 
     try:
-        return UUID(payload["sub"])
+        user_id = UUID(payload["sub"])
     except (KeyError, ValueError) as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token subject",
             headers={"WWW-Authenticate": "Bearer"},
         ) from e
+    # user.deleted: the account is gone, so every route answers 404 for it (its files are purged after the retention period).
+    if await user_is_deleted(db, user_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return user_id
 
 
 def require_permission(level: PermissionLevel) -> Callable[..., Coroutine[Any, Any, File]]:

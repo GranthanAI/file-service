@@ -21,6 +21,13 @@ def _fake_grant(access_level: PermissionLevel):
     return grant
 
 
+@pytest.fixture(autouse=True)
+def _owner_not_deleted():
+    """The deleted-owner lookup (user.deleted) needs a real database; these tests use mocks, so the owner is never deleted."""
+    with patch("app.services.permission_service.owner_is_deleted", AsyncMock(return_value=False)):
+        yield
+
+
 class TestLevelRank:
     def test_total_ordering(self) -> None:
         assert LEVEL_RANK[PermissionLevel.VIEWER] < LEVEL_RANK[PermissionLevel.EDITOR] < LEVEL_RANK[PermissionLevel.OWNER]
