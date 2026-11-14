@@ -1,4 +1,4 @@
-.PHONY: help sync infra infra-down db-create db-migrate db-revision minio-init run test clean
+.PHONY: proto help sync infra infra-down db-create db-migrate db-revision minio-init run test clean
 
 all: help
 
@@ -67,3 +67,7 @@ test:
 clean:
 	rm -rf .venv
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+
+# Regenerate the billing gRPC stubs from proto/billing (Windows without make: .venv\Scripts\python scripts\gen_billing_proto.py)
+proto:
+	uv run python scripts/gen_billing_proto.py

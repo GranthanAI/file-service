@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -166,6 +167,30 @@ class Settings(BaseSettings):
     YOUTUBE_RETRY_COOLDOWN_SECONDS: int = 60
     YOUTUBE_PERMANENT_RETRY_COOLDOWN_SECONDS: int = 3600
     YOUTUBE_PROXY_URL: str = ""                         # optional egress proxy for blocked datacentre IPs
+
+    # Billing integration (integration plan P7). Use 127.0.0.1, not localhost, on Windows (localhost resolves to IPv6 first).
+    # BILLING_ENFORCEMENT (YouTube reserve): off = no call, no events (today's behaviour); shadow = call + log, always proceed;
+    # enforce = billing's decision is binding. BILLING_LIMITS_ENABLED gates the plan size / storage limits (and the
+    # Pay-as-you-go upload block); default false so the code can be deployed before the limits are switched on.
+    BILLING_GRPC_TARGET: str = "127.0.0.1:50061"
+    BILLING_SERVICE_TOKEN: str = ""
+    BILLING_ENFORCEMENT: Literal["off", "shadow", "enforce"] = "off"
+    BILLING_LIMITS_ENABLED: bool = False
+    BILLING_RESERVE_DEADLINE_SECONDS: float = 0.150
+    BILLING_RELEASE_DEADLINE_SECONDS: float = 0.500
+    BILLING_RELEASE_ATTEMPTS: int = 3
+    BILLING_ENTITLEMENTS_DEADLINE_SECONDS: float = 0.300
+    BILLING_BREAKER_FAILURES: int = 5
+    BILLING_BREAKER_RESET_SECONDS: float = 30.0
+    ENTITLEMENTS_CACHE_SECONDS: int = 60
+    ENTITLEMENTS_STALE_SECONDS: int = 3600            # last known value is used this long when billing is down
+    # Topics consumed from other services (names fixed by the integration plan 4.3).
+    ENTITLEMENTS_CHANGED_TOPIC: str = "entitlements.changed"
+    USER_DELETED_TOPIC: str = "user.deleted"
+    STORAGE_PAYMENT_REQUIRED_TOPIC: str = "storage.payment_required"
+    # A deleted user's files are blocked at once and their data removed after this many days.
+    USER_FILE_RETENTION_DAYS: int = 30
+    USER_PURGE_INTERVAL_SECONDS: int = 3600
 
     @property
     def youtube_languages(self) -> list[str]:

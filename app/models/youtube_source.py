@@ -51,6 +51,12 @@ class YoutubeSource(Base):
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Billing (plan 4.2 / 4.4.4): the current attempt (1 for a new source, +1 per user-initiated retry), the billing hold it
+    # reserved (null when billing is off, degraded or shadow-denied) and the last attempt whose file.youtube.ingested event was
+    # written (so each attempt produces exactly one).
+    billing_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    billing_hold_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    billing_event_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

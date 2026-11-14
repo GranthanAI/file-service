@@ -20,6 +20,9 @@ dependencies = [
     "clamd>=1.0.2",
     "prometheus-client>=0.20.0",
     "youtube-transcript-api>=1.2.4,<2",
+    "grpcio>=1.60",
+    "grpcio-tools>=1.60",
+    "cramjam>=2.8",
 ]
 
 [dependency-groups]

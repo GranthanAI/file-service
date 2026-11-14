@@ -8,6 +8,8 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.postgres import dispose_engine, get_engine
 from app.db.session import get_session_factory
+from app.events.billing_events_consumer import run_billing_events_consumer, run_entitlements_cache_consumer
+from app.events.codecs import check_kafka_codecs
 from app.events.processing_status_consumer import run_processing_status_consumer
 from app.events.producer import start_producer, stop_producer
 from app.services.av_scanner import get_scanner
@@ -31,6 +33,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     minio_client = get_minio_client()
     app.state.minio_client = minio_client
     bootstrap_buckets(minio_client)
+
+    # Kafka compression codecs (lz4/snappy/zstd need cramjam): other services' events must never wedge a consumer.
+    check_kafka_codecs()
 
     # Phase 5: Kafka producer + the outbox worker that drains outbox_events
     # onto it (docs/LLD.md §4.7). stop_event is how shutdown below tells the
@@ -80,6 +85,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.reconciliation_worker_task = reconciliation_worker_task
     app.state.reconciliation_worker_stop_event = reconciliation_worker_stop_event
 
+    # P7: events from billing and auth (entitlements.changed, user.deleted, storage.payment_required).
+    billing_events_stop_event = asyncio.Event()
+    billing_events_task = asyncio.create_task(run_billing_events_consumer(get_session_factory(), billing_events_stop_event))
+    entitlements_cache_stop_event = asyncio.Event()
+    entitlements_cache_task = asyncio.create_task(run_entitlements_cache_consumer(entitlements_cache_stop_event))
+
     logger.info("file_service.startup.complete")
     try:
         yield
@@ -94,6 +105,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await processing_status_consumer_task
         reconciliation_worker_stop_event.set()
         await reconciliation_worker_task
+        billing_events_stop_event.set()
+        entitlements_cache_stop_event.set()
+        await asyncio.gather(billing_events_task, entitlements_cache_task, return_exceptions=True)
+        from app.clients.billing_client import billing_client
+        await billing_client.close()
         await stop_producer()
         await dispose_engine()
         logger.info("file_service.shutdown.complete")

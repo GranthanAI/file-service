@@ -39,3 +39,16 @@ outbox_publish_lag_seconds = Histogram(
 reconciliation_orphans_total = Counter(
     "reconciliation_orphans_total", "MinIO objects observed with no matching non-UPLOADING files row past the grace period"
 )
+
+
+# --- billing integration (integration plan P7) ---
+from prometheus_client import Gauge  # noqa: E402
+
+billing_reserve_total = Counter("billing_reserve_total", "CheckAndReserve outcomes", ["mode", "decision", "reason"])
+billing_reserve_seconds = Histogram(
+    "billing_reserve_seconds", "CheckAndReserve latency (seconds)", buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 1.0)
+)
+billing_breaker_open = Gauge("billing_breaker_open", "1 while the billing circuit breaker is open")
+billing_release_total = Counter("billing_release_total", "Release calls", ["reason"])
+plan_limit_denied_total = Counter("plan_limit_denied_total", "Plan limit refusals", ["limit"])
+youtube_ingested_events_total = Counter("youtube_ingested_events_total", "file.youtube.ingested events written", ["status"])
