@@ -1,6 +1,6 @@
 # P7: file-service, report
 
-- **Commits:** `5b1dd49` P7a · `34a8f7b` P7b · `a8df1cf` P7c · `509fcc9` P7d · P7e (user deletion, docs and this report; hash in `git log`). Range: `4aa4a21..HEAD`. **Pushed:** no.
+- **Commits:** `5b1dd49` P7a · `34a8f7b` P7b · `a8df1cf` P7c · `509fcc9` P7d · `ffc55b1` P7e. Range: `4aa4a21..HEAD`. **Pushed:** no.
 - **Contracts touched:** plan 4.1 (service token, x-correlation-id), 4.2 (key `{document_id}:{attempt}`), 4.4.4 (`file.youtube.ingested`), 4.4.6 (`user.deleted`), 4.4.7 (`entitlements.changed`), 4.5, 4.6, 4.7, 4.8. Deviations: below.
 - **Tests:** unit and focused integration only, one file at a time (counts below). Throwaway database (`p7_test_*`) and bucket (`p7-test-*`) in the shared Postgres / file-minio; none remain. Simulation scenarios: the exit check below.
 - **Exit check:** **DONE** (all three parts, shown below).
