@@ -12,9 +12,10 @@ FILE_UPLOADED = "file.uploaded"
 FILE_DELETED = "file.deleted"
 FILE_PROCESSING_RETRY = "file.processing_retry"
 FILE_SCAN_FAILED = "file.scan_failed"
+FILE_YOUTUBE_INGESTED = "file.youtube.ingested"
 
 PRODUCED_TOPICS: frozenset[str] = frozenset(
-    {FILE_UPLOADED, FILE_DELETED, FILE_PROCESSING_RETRY, FILE_SCAN_FAILED}
+    {FILE_UPLOADED, FILE_DELETED, FILE_PROCESSING_RETRY, FILE_SCAN_FAILED, FILE_YOUTUBE_INGESTED}
 )
 
 # Consumed by File Service — published by Retrieval Service (docs/LLD.md

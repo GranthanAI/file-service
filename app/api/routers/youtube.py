@@ -18,6 +18,7 @@ from app.api.deps import get_current_user_id, get_db
 from app.core.config import settings
 from app.db.session import get_session_factory
 from app.repositories.file_repository import FileRepository
+from app.services.youtube_billing import get_youtube_billing
 from app.storage.minio_client import get_minio_client
 from app.youtube import service as yt
 from app.youtube.provider import TranscriptProvider
@@ -98,8 +99,12 @@ async def attach_youtube(
     except yt.QuotaExceeded as e:
         return _error(request, 429, "YoutubeQuotaExceeded", "Too many videos added recently. Try again later.",
                       headers={"Retry-After": str(e.retry_after_seconds)})
-    response = await _response(db, result)
-    await db.commit()                           # the worker must be able to see the row
+    try:
+        response = await _response(db, result)
+        await db.commit()                       # the worker must be able to see the row
+    except BaseException:
+        await get_youtube_billing().release(owner_id, result.reserved_hold)     # reserved, never enqueued
+        raise
     if result.start_extraction:
         _schedule(tasks, minio, provider, result.source.document_id)
     return response
@@ -145,8 +150,12 @@ async def retry_youtube_source(
                       headers={"Retry-After": str(e.retry_after_seconds)})
     if result is None:
         return _error(request, 404, "FileRecordNotFoundError", "Source not found.")
-    response = await _response(db, result)
-    await db.commit()
+    try:
+        response = await _response(db, result)
+        await db.commit()
+    except BaseException:
+        await get_youtube_billing().release(owner_id, result.reserved_hold)     # reserved, never enqueued
+        raise
     if result.start_extraction:
         _schedule(tasks, minio, provider, result.source.document_id)
     return response

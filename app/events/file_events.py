@@ -91,6 +91,25 @@ class FileScanFailedEvent(BaseModel):
     timestamp: datetime
 
 
+class FileYoutubeIngestedEvent(BaseModel):
+    """Integration plan 4.4.4: the final state of one YouTube transcript ATTEMPT (exactly one per attempt). billing records the
+    usage row from it (source_id "<document_id>:<attempt>") and releases the hold on an error. proxy_bytes is omitted (not
+    measurable with youtube-transcript-api)."""
+
+    event_id: UUID
+    event_type: Literal["file.youtube.ingested"] = "file.youtube.ingested"
+    version: int = 1
+    schema_version: str = "1.0"
+    occurred_at: datetime
+    user_id: UUID
+    source_id: str
+    document_id: UUID
+    attempt: int
+    hold_id: str | None = None
+    status: Literal["success", "error"]
+    proxy_bytes: int | None = None
+
+
 # Keyed by the same event_type string stored in outbox_events.event_type —
 # see app/events/topics.py for the topic-name side of that same mapping.
 EVENT_MODELS: dict[str, type[BaseModel]] = {
@@ -98,4 +117,5 @@ EVENT_MODELS: dict[str, type[BaseModel]] = {
     "file.deleted": FileDeletedEvent,
     "file.processing_retry": FileProcessingRetryEvent,
     "file.scan_failed": FileScanFailedEvent,
+    "file.youtube.ingested": FileYoutubeIngestedEvent,
 }

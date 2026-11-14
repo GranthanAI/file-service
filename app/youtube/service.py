@@ -33,6 +33,7 @@ from app.repositories.file_repository import FileRepository
 from app.repositories.file_version_repository import FileVersionRepository
 from app.repositories.outbox_repository import OutboxRepository
 from app.services import storage_service
+from app.services.youtube_billing import YoutubeBilling, YoutubeGrant, billing_active, get_youtube_billing
 from app.services.upload_service import _build_file_uploaded_payload
 from app.storage.key_builder import build_storage_key
 from app.utils.id_generator import new_uuid7
@@ -63,6 +64,55 @@ class AttachResult:
     source: YoutubeSource
     created: bool
     start_extraction: bool
+    # Set when THIS call reserved with billing (new source, or a user-initiated retry): the caller releases it if anything
+    # fails before the extraction is scheduled.
+    reserved_hold: str | None = None
+
+
+def _event_payload(source: YoutubeSource, status: str) -> dict:
+    """file.youtube.ingested 1.0 (integration plan 4.4.4). event_id / event_type / version are stamped by the outbox publisher.
+    proxy_bytes is omitted: youtube-transcript-api does not report how many bytes went through YOUTUBE_PROXY_URL."""
+    return {
+        "schema_version": "1.0",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "user_id": str(source.owner_id),
+        "source_id": f"{source.document_id}:{source.billing_attempt}",
+        "document_id": str(source.document_id),
+        "attempt": source.billing_attempt,
+        "hold_id": source.billing_hold_id,
+        "status": status,
+    }
+
+
+async def emit_ingested(db: AsyncSession, source: YoutubeSource, status: str) -> bool:
+    """Writes the attempt's ONE file.youtube.ingested event through the outbox, in the caller's transaction (the same one that
+    sets the attempt's final status). `billing_event_attempt` makes it exactly-once per attempt: a second final state for the
+    same attempt (a slow worker after a lease takeover, a removal racing a worker) finds it already written. No-op when billing
+    is off. The caller holds the source row lock."""
+    if not billing_active() or source.billing_event_attempt >= source.billing_attempt:
+        return False
+    source.billing_event_attempt = source.billing_attempt
+    db.add(source)
+    await OutboxRepository.insert(db, aggregate_id=source.owner_id, event_type="file.youtube.ingested",
+                                  payload=_event_payload(source, status))
+    from app.core.metrics import youtube_ingested_events_total
+    youtube_ingested_events_total.labels(status=status).inc()
+    return True
+
+
+async def _new_attempt(db: AsyncSession, source: YoutubeSource, billing: YoutubeBilling) -> str | None:
+    """A user-initiated retry: attempt + 1, a new reservation under key "{document_id}:{attempt}". The caller holds the row lock;
+    a deny raises before anything on the row changes."""
+    attempt = source.billing_attempt + 1
+    grant = await billing.reserve(source.owner_id, source.document_id, attempt)
+    if grant is None:                                    # billing off: attempts are still counted so turning it on is clean
+        source.billing_attempt = attempt
+        db.add(source)
+        return None
+    source.billing_attempt, source.billing_hold_id = attempt, grant.hold_id
+    db.add(source)
+    await db.flush()
+    return grant.hold_id
 
 
 def _now() -> datetime:
@@ -110,8 +160,10 @@ async def _retire_source(db: AsyncSession, source: YoutubeSource, file: File | N
 
 
 async def attach(
-    db: AsyncSession, *, owner_id: UUID, conversation_id: UUID | None, url: str, minio_bucket: str | None = None
+    db: AsyncSession, *, owner_id: UUID, conversation_id: UUID | None, url: str, minio_bucket: str | None = None,
+    billing: YoutubeBilling | None = None,
 ) -> AttachResult:
+    billing = billing or get_youtube_billing()
     parsed: ParsedVideo = parse_youtube_url(url, allow_shorts=settings.YOUTUBE_ALLOW_SHORTS)
     now = _now()
 
@@ -131,7 +183,11 @@ async def attach(
                 await FileRepository.update_status(db, file, FileStatus.DELETED, deleted_at=now)
             existing = None
     if existing is not None:
-        return AttachResult(existing, created=False, start_extraction=needs_extraction(existing, now))
+        start = needs_extraction(existing, now)
+        hold = None
+        if start and existing.extraction_status == "FAILED_RETRYABLE":
+            hold = await _new_attempt(db, existing, billing)         # re-submitting a failed source is a user-initiated retry
+        return AttachResult(existing, created=False, start_extraction=start, reserved_hold=hold)
 
     since = now - timedelta(hours=1)
     recent = (await db.execute(
@@ -142,6 +198,9 @@ async def attach(
 
     document_id = new_uuid7()
     key = build_storage_key(owner_id, document_id, 1, "transcript.json")
+    # Order: URL validation and the hourly quota above (no side effects), then the billing reserve, then the rows.
+    grant = await billing.reserve(owner_id, document_id, 1)
+    hold_id = grant.hold_id if grant else None
     try:
         async with db.begin_nested():
             db.add(File(
@@ -152,21 +211,28 @@ async def attach(
             await db.flush()
             source = YoutubeSource(
                 document_id=document_id, owner_id=owner_id, video_id=parsed.video_id, canonical_url=parsed.canonical_url,
-                extraction_status="PENDING",
+                extraction_status="PENDING", billing_attempt=1, billing_hold_id=hold_id, billing_event_attempt=0,
             )
             db.add(source)
             await db.flush()
     except IntegrityError:
         # Lost a race with a concurrent identical request: both callers end up with the same document.
+        await billing.release(owner_id, hold_id)              # our reservation is not needed: the winner has its own
         winner = await _live_source(db, owner_id, parsed.video_id, lock=False)
         if winner is None:
             raise
         return AttachResult(winner, created=False, start_extraction=needs_extraction(winner, now))
-    return AttachResult(source, created=True, start_extraction=True)
+    except BaseException:
+        await billing.release(owner_id, hold_id)              # failed after the reserve, before anything was enqueued
+        raise
+    return AttachResult(source, created=True, start_extraction=True, reserved_hold=hold_id)
 
 
-async def request_retry(db: AsyncSession, *, owner_id: UUID, document_id: UUID) -> AttachResult | None:
-    """User-requested retry of a failed source (re-submission is idempotent, this is the explicit button)."""
+async def request_retry(db: AsyncSession, *, owner_id: UUID, document_id: UUID,
+                        billing: YoutubeBilling | None = None) -> AttachResult | None:
+    """User-requested retry of a failed source (re-submission is idempotent, this is the explicit button). A retry that
+    starts a new fetch is a new billing attempt (attempt + 1, a new reservation)."""
+    billing = billing or get_youtube_billing()
     source = (await db.execute(
         select(YoutubeSource).where(YoutubeSource.document_id == document_id, YoutubeSource.owner_id == owner_id,
                                     YoutubeSource.removed_at.is_(None)).with_for_update()
@@ -175,9 +241,10 @@ async def request_retry(db: AsyncSession, *, owner_id: UUID, document_id: UUID) 
         return None
     now = _now()
     if source.extraction_status == "FAILED_RETRYABLE" and (source.next_retry_at is None or source.next_retry_at <= now):
-        return AttachResult(source, created=False, start_extraction=True)
+        hold = await _new_attempt(db, source, billing)
+        return AttachResult(source, created=False, start_extraction=True, reserved_hold=hold)
     if source.extraction_status == "FAILED_PERMANENT" and source.next_retry_at is not None and source.next_retry_at <= now:
-        return await attach(db, owner_id=owner_id, conversation_id=None, url=source.canonical_url)
+        return await attach(db, owner_id=owner_id, conversation_id=None, url=source.canonical_url, billing=billing)
     return AttachResult(source, created=False, start_extraction=needs_extraction(source, now))
 
 
@@ -198,6 +265,7 @@ async def remove(db: AsyncSession, minio: Minio, *, owner_id: UUID, document_id:
         raise InvalidStateTransitionError(file.status, FileStatus.DELETING)
     source.removed_at = _now()
     db.add(source)
+    await emit_ingested(db, source, "error")            # an attempt that never finished: billing releases its hold
     await db.flush()
     if file is None or file.status in (FileStatus.DELETING, FileStatus.DELETED):
         return True
@@ -282,7 +350,11 @@ async def _record_failure(factory: async_sessionmaker, document_id: UUID, exc: T
     cooldown = settings.YOUTUBE_RETRY_COOLDOWN_SECONDS if retryable else settings.YOUTUBE_PERMANENT_RETRY_COOLDOWN_SECONDS
     async with factory() as db:
         source = (await db.execute(select(YoutubeSource).where(YoutubeSource.document_id == document_id).with_for_update())).scalar_one_or_none()
-        if source is None or source.removed_at is not None:
+        if source is None:
+            await db.commit()
+            return
+        if source.removed_at is not None:
+            await emit_ingested(db, source, "error")      # removed while fetching (no-op when remove() already wrote it)
             await db.commit()
             return
         backoff = min(cooldown * (2 ** max(0, source.attempts - 1)), 900) if retryable else cooldown
@@ -291,6 +363,7 @@ async def _record_failure(factory: async_sessionmaker, document_id: UUID, exc: T
         source.lease_until = None
         source.next_retry_at = now + timedelta(seconds=backoff)
         db.add(source)
+        await emit_ingested(db, source, "error")           # this attempt's final state
         if not retryable:
             file = await FileRepository.get(db, document_id)
             if file is not None and file.status == FileStatus.UPLOADING:
@@ -306,6 +379,8 @@ async def _store_success(factory: async_sessionmaker, minio: Minio, source: Yout
         file = await FileRepository.get_for_update(db, source.document_id)
         row = (await db.execute(select(YoutubeSource).where(YoutubeSource.document_id == source.document_id).with_for_update())).scalar_one()
         if file is None or row.removed_at is not None or file.status != FileStatus.UPLOADING:
+            if row.removed_at is not None:
+                await emit_ingested(db, row, "error")           # removed while fetching (no-op when remove() already wrote it)
             await db.commit()                       # removed while fetching, or already stored: nothing to do
             return
         version = 1
@@ -342,6 +417,7 @@ async def _store_success(factory: async_sessionmaker, minio: Minio, source: Yout
         row.extraction_status, row.error_code, row.lease_until, row.next_retry_at = "FETCHED", None, None, None
         row.fetched_at = _now()
         db.add(row)
+        await emit_ingested(db, row, "success")            # same transaction as FETCHED
         await db.commit()
     logger.info("youtube_transcript_stored", document_id=str(source.document_id), segments=len(ex.validated.segments),
                 language=track.language_code, generated=track.is_generated)
