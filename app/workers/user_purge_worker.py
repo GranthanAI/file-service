@@ -4,7 +4,7 @@ user is marked purged only when no file of theirs is left; anything not yet dele
 on the next sweep."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from minio import Minio
 from sqlalchemy import select, text
@@ -22,8 +22,8 @@ from app.services import delete_service
 logger = get_logger(__name__)
 
 
-async def purge_user(factory: async_sessionmaker[AsyncSession], minio: Minio, user_id) -> bool:
-    """Returns True when nothing of the user's is left."""
+async def purge_user(factory: async_sessionmaker[AsyncSession], minio: Minio, user_id, *, force_stuck: bool = False) -> bool:
+    """Returns True when nothing of the user's is left. `force_stuck`: abort and delete files still mid-processing."""
     from app.youtube.service import emit_ingested
 
     async with factory() as db:                                    # YouTube sources: close unfinished billing attempts
@@ -47,8 +47,14 @@ async def purge_user(factory: async_sessionmaker[AsyncSession], minio: Minio, us
                     await FileRepository.update_status(db, file, FileStatus.FAILED, last_error_code="USER_DELETED")
                     await db.commit()
                 if file.status in (FileStatus.UPLOADED, FileStatus.SCANNING, FileStatus.PROCESSING):
-                    remaining += 1                                   # mid-indexing: the lifecycle forbids deleting now
-                    continue
+                    if not force_stuck:
+                        remaining += 1                               # mid-indexing: the lifecycle forbids deleting now
+                        continue
+                    # Past purge_after + the grace period: abort the processing (-> FAILED) and delete through the normal path.
+                    logger.warning("user_purge.stuck_file_forced", user_id=str(user_id), document_id=str(document_id),
+                                   status=file.status.value)
+                    await FileRepository.update_status(db, file, FileStatus.FAILED, last_error_code="USER_DELETED_FORCED")
+                    await db.commit()
                 await delete_service.delete_file(db, minio, document_id, user_id, _purge=True)
         except Exception:  # noqa: BLE001 - one file must not stop the rest
             remaining += 1
@@ -65,11 +71,12 @@ async def purge_due_users(factory: async_sessionmaker[AsyncSession], minio: Mini
     """One sweep. Returns how many users were fully purged."""
     now = now or datetime.now(timezone.utc)
     async with factory() as db:
-        due = list((await db.execute(select(UserDeletion.user_id).where(
-            UserDeletion.purge_after <= now, UserDeletion.purged_at.is_(None)))).scalars())
+        due = list((await db.execute(select(UserDeletion.user_id, UserDeletion.purge_after).where(
+            UserDeletion.purge_after <= now, UserDeletion.purged_at.is_(None)))).all())
     done = 0
-    for user_id in due:
-        if await purge_user(factory, minio, user_id):
+    grace = timedelta(days=settings.USER_PURGE_STUCK_GRACE_DAYS)
+    for user_id, purge_after in due:
+        if await purge_user(factory, minio, user_id, force_stuck=now >= purge_after + grace):
             async with factory() as db:
                 await db.execute(text("UPDATE user_deletions SET purged_at = now() WHERE user_id = :u"), {"u": user_id})
                 await db.commit()

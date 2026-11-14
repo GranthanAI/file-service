@@ -191,6 +191,9 @@ class Settings(BaseSettings):
     # A deleted user's files are blocked at once and their data removed after this many days.
     USER_FILE_RETENTION_DAYS: int = 30
     USER_PURGE_INTERVAL_SECONDS: int = 3600
+    # Files of a deleted user that are still UPLOADED / SCANNING / PROCESSING (cannot be deleted normally) are aborted and
+    # deleted anyway this many days after purge_after, so one stuck file cannot block the purge forever.
+    USER_PURGE_STUCK_GRACE_DAYS: int = 7
 
     @property
     def youtube_languages(self) -> list[str]:
