@@ -44,7 +44,7 @@ def assert_allowed(content_type: str, filename: str | None = None) -> None:
     if not extension_allowed(filename):
         ext = _extension(filename)
         what = f"'.{ext}' files" if ext else f"'{filename}'"
-        raise InvalidContentTypeError(content_type, detail=f"{what} are not supported. Allowed: documents (PDF, Word, PowerPoint, "
-                                      "Excel, HTML), text, Markdown, CSV, source code and .zip archives")
+        raise InvalidContentTypeError(content_type, detail=f"{what} aren't supported yet. You can add documents (PDF, Word, PowerPoint, "
+                                      "Excel, HTML), text, Markdown, CSV, source code and .zip archives.")
     if not (_mime_allowed(ct) or ct in GENERIC_MIME_TYPES):
         raise InvalidContentTypeError(content_type)

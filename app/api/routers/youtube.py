@@ -97,7 +97,7 @@ async def attach_youtube(
     except InvalidYouTubeUrl as e:
         return _error(request, 422, "InvalidYouTubeUrl", e.message, reason=e.reason)
     except yt.QuotaExceeded as e:
-        return _error(request, 429, "YoutubeQuotaExceeded", "Too many videos added recently. Try again later.",
+        return _error(request, 429, "YoutubeQuotaExceeded", "You're adding videos quickly. Give it a moment and try again.",
                       headers={"Retry-After": str(e.retry_after_seconds)})
     try:
         response = await _response(db, result)
@@ -146,7 +146,7 @@ async def retry_youtube_source(
     except InvalidYouTubeUrl as e:                # a stored canonical url can only be invalid if the row was tampered with
         return _error(request, 422, "InvalidYouTubeUrl", e.message, reason=e.reason)
     except yt.QuotaExceeded as e:
-        return _error(request, 429, "YoutubeQuotaExceeded", "Too many videos added recently. Try again later.",
+        return _error(request, 429, "YoutubeQuotaExceeded", "You're adding videos quickly. Give it a moment and try again.",
                       headers={"Retry-After": str(e.retry_after_seconds)})
     if result is None:
         return _error(request, 404, "FileRecordNotFoundError", "Source not found.")

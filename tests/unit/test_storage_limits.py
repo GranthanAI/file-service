@@ -71,8 +71,9 @@ def assert_plan_limit(exc: PlanLimitError, limit: str):
     d = exc.detail
     assert d["code"] == "billing_denied" and d["reason"] == "plan_limit" and d["limit"] == limit
     assert d["message_key"] == f"limit.{limit}" and d["upgrade_to"] == "pro"
-    assert d["message"] == ("File size limit for your plan reached. Upgrade to add more." if limit == "file_size_mb"
-                            else "Storage limit for your plan reached. Upgrade to add more.")
+    assert d["message"] == ("This file is larger than your plan includes. Choose a smaller file, or see plans for more."
+                            if limit == "file_size_mb"
+                            else "Your storage is full. Delete files you no longer need, or see plans for more.")
 
 
 # ---- file_size_mb ------------------------------------------------------------------------------------------------

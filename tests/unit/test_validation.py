@@ -71,7 +71,7 @@ class TestFileTypePolicy:
             content_type.assert_allowed(declared, filename)
 
     def test_the_error_says_what_is_supported(self) -> None:
-        with pytest.raises(InvalidContentTypeError, match=r"'\.exe' files are not supported.*\.zip"):
+        with pytest.raises(InvalidContentTypeError, match=r"'\.exe' files aren't supported yet.*\.zip"):
             content_type.assert_allowed("application/octet-stream", "virus.exe")
 
     def test_the_policy_is_configurable(self, monkeypatch: pytest.MonkeyPatch) -> None:

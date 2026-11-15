@@ -117,7 +117,7 @@ async def test_enforce_deny_creates_nothing_and_enqueues_nothing(env, session_fa
     with pytest.raises(BillingDeniedError) as e:
         await attach(session_factory, owner, billing)
     assert e.value.status_code == 429 and e.value.detail["reason"] == "monthly_limit" and e.value.detail["message_key"] == "limit.monthly"
-    assert e.value.detail["message"] == "You've used this month's allowance. It resets on the 1st, or upgrade."
+    assert e.value.detail["message"] == "This month's allowance is all used. It refreshes on the 1st."
     async with session_factory() as db:
         assert (await db.execute(select(File).where(File.owner_id == owner))).first() is None
         assert (await db.execute(select(YoutubeSource).where(YoutubeSource.owner_id == owner))).first() is None

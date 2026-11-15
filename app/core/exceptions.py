@@ -30,7 +30,7 @@ class InvalidContentTypeError(FileServiceError):
 
     def __init__(self, content_type: str, detail: str | None = None) -> None:
         self.content_type = content_type
-        super().__init__(detail or f"Content type '{content_type}' is not allowed")
+        super().__init__(detail or f"We don't support '{content_type}' files yet.")
 
 
 class UploadSizeExceededError(FileServiceError):
@@ -40,7 +40,11 @@ class UploadSizeExceededError(FileServiceError):
     def __init__(self, size_bytes: int, max_allowed: int) -> None:
         self.size_bytes = size_bytes
         self.max_allowed = max_allowed
-        super().__init__(f"Upload size {size_bytes} exceeds the maximum allowed size of {max_allowed} bytes")
+        if size_bytes <= 0:
+            super().__init__("This file is empty. Choose a file with some content.")
+        else:
+            super().__init__(f"This file is larger than the {max(1, max_allowed // (1024 * 1024))} MB each upload "
+                             "includes. Try a smaller file.")
 
 
 class ObjectNotFoundError(FileServiceError):
