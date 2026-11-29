@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import settings
 from app.core.enums import FileStatus
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.models.file import File
 from app.repositories.file_repository import FileRepository
 from app.repositories.outbox_repository import OutboxRepository
@@ -216,7 +217,8 @@ async def run_quarantine_consumer(
                         try:
                             async with session_factory() as db:
                                 await process_object_created(db, minio_client, scanner, bucket=bucket, key=key)
-                        except Exception:
+                        except Exception as exc:
+                            capture_consumer_error(exc, (record.topic, record.partition, record.offset, bucket, key))
                             # One bad event must not kill the consumer loop —
                             # the row (if it exists) stays UPLOADED/SCANNING
                             # and is picked up again on the next redelivery,

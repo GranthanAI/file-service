@@ -5,11 +5,14 @@ from app.api.routers import download, files, health, internal, permissions, retr
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.sentry import init_sentry
 from app.lifespan import lifespan
 
 
 def create_app() -> FastAPI:
     configure_logging()
+    # The API and its consumers/workers (outbox, quarantine, processing status, billing events, reconciliation, purge) share this process.
+    init_sentry(settings.SENTRY_DSN, settings.SENTRY_ENVIRONMENT or settings.APP_ENV, settings.SENTRY_RELEASE)
 
     app = FastAPI(
         title="Granthan File Service",

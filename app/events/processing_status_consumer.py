@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.core.enums import FileStatus
 from app.core.exceptions import InvalidStateTransitionError
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.events.topics import FILE_PROCESSING_COMPLETED, FILE_PROCESSING_FAILED, FILE_PROCESSING_STARTED
 from app.repositories.file_repository import FileRepository
 from app.repositories.processed_event_repository import ProcessedEventRepository
@@ -133,7 +134,8 @@ async def run_processing_status_consumer(
                     try:
                         async with session_factory() as db:
                             await process_message(db, topic_partition.topic, payload)
-                    except Exception:
+                    except Exception as exc:
+                        capture_consumer_error(exc, (topic_partition.topic, topic_partition.partition, record.offset))
                         # One bad event must not kill the consumer loop —
                         # matches quarantine_service's per-event isolation.
                         logger.exception("processing_status_consumer.event_failed", topic=topic_partition.topic)

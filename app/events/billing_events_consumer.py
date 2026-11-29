@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.models.billing_state import UserDeletion, UserUploadBlock
 from app.repositories.processed_event_repository import ProcessedEventRepository
 from app.services.entitlements_service import get_entitlements_service
@@ -105,8 +106,9 @@ async def _loop(consumer: AIOKafkaConsumer, stop_event: asyncio.Event, handle, n
                         continue
                     try:
                         await handle(tp.topic, payload)
-                    except Exception:
+                    except Exception as exc:
                         logger.exception(f"{name}.event_failed", topic=tp.topic)
+                        capture_consumer_error(exc, (tp.topic, tp.partition, record.offset))  # once per event, not per redelivery
     finally:
         await consumer.stop()
         logger.info(f"{name}.stopped")
