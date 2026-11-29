@@ -1,4 +1,4 @@
-.PHONY: proto help sync infra infra-down db-create db-migrate db-revision minio-init run test clean
+.PHONY: lint proto help sync infra infra-down db-create db-migrate db-revision minio-init run test clean
 
 all: help
 
@@ -71,3 +71,7 @@ clean:
 # Regenerate the billing gRPC stubs from proto/billing (Windows without make: .venv\Scripts\python scripts\gen_billing_proto.py)
 proto:
 	uv run python scripts/gen_billing_proto.py
+
+# No linter is configured here: syntax errors and undefined names only (this is what CI runs).
+lint:
+	uvx ruff check --select E9,F63,F7,F82 app tests
