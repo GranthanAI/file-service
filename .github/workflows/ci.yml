@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
       - run: uv sync --python 3.12
-      - name: Lint (no linter is configured in this repo: syntax errors and undefined names only)
+      - name: "Lint (no linter is configured in this repo: syntax errors and undefined names only)"
         run: uvx ruff check --select E9,F63,F7,F82 app tests
       - name: Unit tests (tests/integration needs Docker-hosted Postgres, Kafka and MinIO and is not run here)
         run: uv run pytest -q tests/unit
