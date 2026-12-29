@@ -161,7 +161,7 @@ class Settings(BaseSettings):
 
     # YouTube transcript sources (see docs/YOUTUBE_TRANSCRIPT_CONTEXT_ADR.md). The provider is an UNOFFICIAL client of
     # YouTube's web endpoints: confirm terms of use and egress (proxy) before enabling it in production.
-    YOUTUBE_ENABLED: bool = True
+    YOUTUBE_ENABLED: bool = False                       # switched off for now
     YOUTUBE_ALLOW_SHORTS: bool = True
     YOUTUBE_LANGUAGE_PREFERENCE: str = "en"             # comma-separated, most preferred first
     YOUTUBE_FALLBACK_ANY_LANGUAGE: bool = True          # False: no track in a preferred language = NO_SUPPORTED_LANGUAGE

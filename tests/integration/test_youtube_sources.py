@@ -75,6 +75,7 @@ def client(app_client, provider, migrated_database_url, monkeypatch):
     factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(youtube_router, "get_session_factory", lambda: factory)
     monkeypatch.setattr(settings, "YOUTUBE_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(settings, "YOUTUBE_ENABLED", True)     # off by default
     app.dependency_overrides[youtube_router.get_transcript_provider] = lambda: provider
     app_client.test_factory = factory
     yield app_client

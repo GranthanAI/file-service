@@ -141,6 +141,8 @@ async def retry_youtube_source(
     minio: Minio = Depends(get_minio_client),
     provider: TranscriptProvider = Depends(get_transcript_provider),
 ):
+    if not settings.YOUTUBE_ENABLED:
+        return _error(request, 503, "YoutubeDisabled", "YouTube links are not enabled on this server.")
     try:
         result = await yt.request_retry(db, owner_id=owner_id, document_id=document_id)
     except InvalidYouTubeUrl as e:                # a stored canonical url can only be invalid if the row was tampered with
