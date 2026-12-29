@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,6 +47,11 @@ class Settings(BaseSettings):
     MINIO_ACCESS_KEY: str
     MINIO_SECRET_KEY: str
     MINIO_USE_TLS: bool = False
+    # The address BROWSERS reach the object store at ("host[:port]", no scheme, no path). Used only to sign upload/download
+    # URLs; everything else keeps MINIO_ENDPOINT. Empty = URLs are signed for MINIO_ENDPOINT.
+    MINIO_PUBLIC_ENDPOINT: str = ""
+    MINIO_PUBLIC_USE_TLS: bool | None = None  # empty = MINIO_USE_TLS
+    MINIO_REGION: str = "us-east-1"  # region the public URLs are signed for; it is set so signing makes no network call
     BUCKET_FILES: str = "graphgpt-files"
     BUCKET_QUARANTINE: str = "graphgpt-files-quarantine"
     MINIO_KAFKA_NOTIFICATION_ARN: str = "arn:minio:sqs::file-events:kafka"
@@ -198,6 +204,11 @@ class Settings(BaseSettings):
     # Files of a deleted user that are still UPLOADED / SCANNING / PROCESSING (cannot be deleted normally) are aborted and
     # deleted anyway this many days after purge_after, so one stuck file cannot block the purge forever.
     USER_PURGE_STUCK_GRACE_DAYS: int = 7
+
+    @field_validator("MINIO_PUBLIC_USE_TLS", mode="before")
+    @classmethod
+    def _empty_public_tls_is_unset(cls, value: object) -> object:
+        return None if value == "" else value
 
     @property
     def youtube_languages(self) -> list[str]:

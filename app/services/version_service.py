@@ -50,6 +50,7 @@ from app.services import permission_service, storage_service
 from app.storage.object_cleanup import delete_object_fully
 from app.storage.key_builder import build_storage_key
 from app.storage.object_verifier import ObjectVerification, verify_uploaded_object
+from app.storage.minio_client import get_presign_client
 from app.storage.presign import presign_post_policy, presign_put
 from app.validation import content_type as content_type_validation
 from app.validation import size_limits
@@ -147,10 +148,10 @@ async def initiate_new_version(
     ttl = timedelta(seconds=settings.UPLOAD_PRESIGN_TTL_SECONDS)
     if presign_method is PresignMethod.POST:
         upload_url, form_data = presign_post_policy(
-            minio_client, settings.BUCKET_FILES, storage_key, content_type=content_type, max_size=size_bytes, expiry=ttl
+            get_presign_client(minio_client), settings.BUCKET_FILES, storage_key, content_type=content_type, max_size=size_bytes, expiry=ttl
         )
     else:
-        upload_url = presign_put(minio_client, settings.BUCKET_FILES, storage_key, expiry=ttl)
+        upload_url = presign_put(get_presign_client(minio_client), settings.BUCKET_FILES, storage_key, expiry=ttl)
         form_data = None
 
     return InitiateVersionResult(
