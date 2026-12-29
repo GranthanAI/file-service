@@ -15,3 +15,13 @@ jobs:
       - name: Unit tests (tests/integration needs Docker-hosted Postgres, Kafka and MinIO and is not run here)
         run: uv run pytest -q tests/unit
       - run: docker build -t file-service .
+      # A build succeeds even when the image cannot start, so run it once.
+      - name: Image launcher runs
+        run: docker run --rm file-service sh -c 'command -v uvicorn && uvicorn --version'
+      - name: Image imports the app
+        run: >
+          docker run --rm
+          -e DATABASE_URL=postgresql+asyncpg://u:p@db:5432/x
+          -e MINIO_ENDPOINT=minio:9000 -e MINIO_ACCESS_KEY=x -e MINIO_SECRET_KEY=x
+          -e JWT_SECRET_KEY=ci-dummy-jwt-secret-not-used-anywhere
+          file-service python -c "import app.main"
