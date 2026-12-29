@@ -65,6 +65,27 @@ If a non-Docker `postgres` process shows up, that's the cause. Fix it by stoppin
 
 Note: the root compose also runs a separate MinIO instance (`milvus-minio`, ports `9000`/`9001`) dedicated to Milvus — that one is unrelated to file-service.
 
+## First-time setup in a container
+
+Needed once on a new server, with PostgreSQL and MinIO running and the database in `DATABASE_URL` already created. Put the
+service's settings in `file-service.env` (`KEY=value` lines; docker keeps quotes and inline comments as part of the value) and
+add `--network <name>` if the servers are only reachable on a Docker network.
+
+```bash
+# database tables
+docker run --rm --env-file file-service.env file-service alembic upgrade head
+# the two buckets (files + quarantine) with versioning, encryption and the quarantine expiry rule
+docker run --rm --env-file file-service.env file-service python -c "from app.storage.bucket_bootstrap import bootstrap_buckets; from app.storage.minio_client import get_minio_client; bootstrap_buckets(get_minio_client())"
+```
+
+The app also runs the bucket step on every start, so `docker/minio/init-buckets.sh` and the Makefile are not needed on a
+server. It enables SSE-S3 encryption, which MinIO refuses without a KMS: give the MinIO server a `MINIO_KMS_SECRET_KEY`
+(`<key-name>:<base64 of 32 random bytes>`), and keep that key backed up, or the stored files cannot be read.
+
+Browsers upload to and download from MinIO directly. Set `MINIO_PUBLIC_ENDPOINT` (for example `files.example.com`) and
+`MINIO_PUBLIC_USE_TLS=true` to the address they can reach; a reverse proxy there must pass the `Host` header through unchanged,
+because the URL signature covers it.
+
 ## Tests
 
 ```bash
